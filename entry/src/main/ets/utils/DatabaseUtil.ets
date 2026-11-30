@@ -196,6 +196,7 @@ export class DatabaseUtil {
   async clearVaultData(): Promise<void> {
     const tables: string[] = [
       DBTableName.KEYS,
+      DBTableName.FIDO2_CREDENTIALS,
       DBTableName.LOGINS,
       DBTableName.CARDS,
       DBTableName.IDENTITIES,
@@ -367,6 +368,14 @@ export class DatabaseUtil {
     )
   `;
 
+    const createFido2CredentialsTable = `
+    CREATE TABLE IF NOT EXISTS cipher_fido2_credentials (
+      cipher_id TEXT PRIMARY KEY,
+      credentials TEXT NOT NULL,
+      FOREIGN KEY (cipher_id) REFERENCES ciphers(id) ON DELETE CASCADE
+    )
+  `;
+
     const createCipherKeysTable = `
     CREATE TABLE IF NOT EXISTS cipher_keys (
       cipher_id TEXT PRIMARY KEY,
@@ -442,6 +451,7 @@ export class DatabaseUtil {
     await DatabaseUtil.getInstance().executeSql(createCiphersTable);
     await DatabaseUtil.getInstance().executeSql(createCipherKeysTable);
     await DatabaseUtil.getInstance().executeSql(createLoginTable);
+    await DatabaseUtil.getInstance().executeSql(createFido2CredentialsTable);
     await DatabaseUtil.getInstance().executeSql(createCardTable);
     await DatabaseUtil.getInstance().executeSql(createIdentityTable);
     await DatabaseUtil.getInstance().executeSql(createSecureNoteTable);
@@ -494,6 +504,12 @@ export class DatabaseUtil {
           uris: cipher.login.uris ? JSON.stringify(cipher.login.uris) : null
         };
         await DatabaseUtil.getInstance().insertData(DBTableName.LOGINS, loginData);
+        if (cipher.login.fido2Credentials && cipher.login.fido2Credentials.length > 0) {
+          await DatabaseUtil.getInstance().insertData(DBTableName.FIDO2_CREDENTIALS, {
+            cipher_id: cipher.id,
+            credentials: JSON.stringify(cipher.login.fido2Credentials)
+          });
+        }
       }
 
       // 保存卡片信息
@@ -609,6 +625,9 @@ export class DatabaseUtil {
         `DELETE FROM ${DBTableName.LOGINS} WHERE cipher_id = '${cipherId}'`
       );
       await DatabaseUtil.getInstance().executeSql(
+        `DELETE FROM ${DBTableName.FIDO2_CREDENTIALS} WHERE cipher_id = '${cipherId}'`
+      );
+      await DatabaseUtil.getInstance().executeSql(
         `DELETE FROM ${DBTableName.CARDS} WHERE cipher_id = '${cipherId}'`
       );
       await DatabaseUtil.getInstance().executeSql(
@@ -633,6 +652,12 @@ export class DatabaseUtil {
           uris: cipher.login.uris ? JSON.stringify(cipher.login.uris) : null
         };
         await DatabaseUtil.getInstance().insertData(DBTableName.LOGINS, loginData);
+        if (cipher.login.fido2Credentials && cipher.login.fido2Credentials.length > 0) {
+          await DatabaseUtil.getInstance().insertData(DBTableName.FIDO2_CREDENTIALS, {
+            cipher_id: cipher.id,
+            credentials: JSON.stringify(cipher.login.fido2Credentials)
+          });
+        }
       }
 
       // 4. 重新保存卡片信息

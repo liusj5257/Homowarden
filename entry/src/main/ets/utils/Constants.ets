@@ -117,6 +117,7 @@ export enum DBTableName {
   MAIN = 'ciphers',
   KEYS = 'cipher_keys',
   LOGINS = 'cipher_logins',
+  FIDO2_CREDENTIALS = 'cipher_fido2_credentials',
   CARDS = 'cipher_cards',
   IDENTITIES = 'cipher_identities',
   FIELDS = 'cipher_fields',

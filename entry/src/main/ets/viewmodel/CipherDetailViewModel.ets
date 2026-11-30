@@ -2,6 +2,7 @@ import { Logger } from '@nzy/logger';
 import {
   Cipher,
   CipherCard,
+  CipherFido2Credential,
   CipherField,
   CipherIdentity,
   CipherLogin,
@@ -35,7 +36,7 @@ export class CipherDetailViewModel {
   async prepareBatchRead(): Promise<void> {
     const rows: Map<string, relationalStore.ValuesBucket[]> = new Map();
     for (const table of [DBTableName.LOGINS, DBTableName.CARDS, DBTableName.IDENTITIES,
-      DBTableName.NOTES, DBTableName.FIELDS]) {
+      DBTableName.NOTES, DBTableName.FIELDS, DBTableName.FIDO2_CREDENTIALS]) {
       rows.set(table, await DatabaseUtil.getInstance().queryAllData(table));
     }
     this.batchRows = rows;
@@ -101,9 +102,83 @@ export class CipherDetailViewModel {
       password: password,
       passwordRevisionDate: loginRecord.password_revision_date as string || null,
       totp: totp,
-      uris: uris
+      uris: uris,
+      fido2Credentials: await this.getFido2Credentials(cipherId)
     };
     return loginItem;
+  }
+
+  private async getFido2Credentials(cipherId: string): Promise<CipherFido2Credential[] | null> {
+    const rows = await this.queryDetailRows(DBTableName.FIDO2_CREDENTIALS);
+    const row = rows.find(data => data.cipher_id === cipherId);
+    if (!row) {
+      return null;
+    }
+
+    let credentials: Object;
+    try {
+      credentials = JSON.parse(row.credentials as string) as Object;
+    } catch (_) {
+      throw new Error('Invalid stored FIDO2 credentials');
+    }
+    if (!Array.isArray(credentials)) {
+      throw new Error('Invalid stored FIDO2 credentials');
+    }
+    return Promise.all((credentials as CipherFido2Credential[]).map(async (credential: CipherFido2Credential) => {
+      this.validateFido2Credential(credential, false);
+      const decrypted: CipherFido2Credential = {
+        credentialId: await CryptoUtil.decryptField(credential.credentialId, this.cipherKey),
+        keyType: credential.keyType ? await CryptoUtil.decryptField(credential.keyType, this.cipherKey) : undefined,
+        keyAlgorithm: credential.keyAlgorithm ?
+          await CryptoUtil.decryptField(credential.keyAlgorithm, this.cipherKey) : undefined,
+        keyCurve: credential.keyCurve ? await CryptoUtil.decryptField(credential.keyCurve, this.cipherKey) : undefined,
+        keyValue: await CryptoUtil.decryptField(credential.keyValue, this.cipherKey),
+        rpId: await CryptoUtil.decryptField(credential.rpId, this.cipherKey),
+        rpName: credential.rpName ? await CryptoUtil.decryptField(credential.rpName, this.cipherKey) : null,
+        userHandle: credential.userHandle ?
+          await CryptoUtil.decryptField(credential.userHandle, this.cipherKey) : null,
+        userName: credential.userName ? await CryptoUtil.decryptField(credential.userName, this.cipherKey) : null,
+        userDisplayName: credential.userDisplayName ?
+          await CryptoUtil.decryptField(credential.userDisplayName, this.cipherKey) : null,
+        counter: await CryptoUtil.decryptField(credential.counter, this.cipherKey),
+        discoverable: await CryptoUtil.decryptField(credential.discoverable, this.cipherKey),
+        creationDate: credential.creationDate
+      };
+      this.validateFido2Credential(decrypted, true);
+      return decrypted;
+    }));
+  }
+
+  private validateFido2Credential(credential: CipherFido2Credential, isPlaintext: boolean): void {
+    if (!credential || typeof credential !== 'object') {
+      throw new Error('Invalid stored FIDO2 credential');
+    }
+
+    const requiredFields: ('credentialId' | 'keyValue' | 'rpId' | 'counter' | 'discoverable')[] =
+      ['credentialId', 'keyValue', 'rpId', 'counter', 'discoverable'];
+    for (const field of requiredFields) {
+      const value = credential[field];
+      if (typeof value !== 'string' || value.length === 0) {
+        throw new Error('Invalid stored FIDO2 credential');
+      }
+    }
+    if (typeof credential.creationDate !== 'string') {
+      throw new Error('Invalid stored FIDO2 credential');
+    }
+
+    const optionalFields: (keyof CipherFido2Credential)[] = [
+      'keyType', 'keyAlgorithm', 'keyCurve', 'rpName', 'userHandle', 'userName', 'userDisplayName'
+    ];
+    for (const field of optionalFields) {
+      const value = credential[field];
+      if (value !== undefined && value !== null && typeof value !== 'string') {
+        throw new Error('Invalid stored FIDO2 credential');
+      }
+    }
+
+    if (isPlaintext && (!credential.credentialId.trim() || !credential.keyValue.trim() || !credential.rpId.trim())) {
+      throw new Error('Invalid plaintext FIDO2 credential');
+    }
   }
 
   // 解析URI数组
@@ -460,7 +535,28 @@ export class CipherDetailViewModel {
       uris: encUris,
       uri: login.uri ? await CryptoUtil.encryptField(login.uri, this.cipherKey) : null,
       autofillOnPageLoad: login.autofillOnPageLoad ?? null,
-      fido2Credentials: login.fido2Credentials || null
+      fido2Credentials: login.fido2Credentials ? await Promise.all(login.fido2Credentials.map(
+        async (credential: CipherFido2Credential): Promise<CipherFido2Credential> => {
+          this.validateFido2Credential(credential, true);
+          return {
+            credentialId: await CryptoUtil.encryptField(credential.credentialId, this.cipherKey),
+            keyType: credential.keyType ? await CryptoUtil.encryptField(credential.keyType, this.cipherKey) : undefined,
+            keyAlgorithm: credential.keyAlgorithm ?
+              await CryptoUtil.encryptField(credential.keyAlgorithm, this.cipherKey) : undefined,
+            keyCurve: credential.keyCurve ? await CryptoUtil.encryptField(credential.keyCurve, this.cipherKey) : undefined,
+            keyValue: await CryptoUtil.encryptField(credential.keyValue, this.cipherKey),
+            rpId: await CryptoUtil.encryptField(credential.rpId, this.cipherKey),
+            rpName: credential.rpName ? await CryptoUtil.encryptField(credential.rpName, this.cipherKey) : null,
+            userHandle: credential.userHandle ?
+              await CryptoUtil.encryptField(credential.userHandle, this.cipherKey) : null,
+            userName: credential.userName ? await CryptoUtil.encryptField(credential.userName, this.cipherKey) : null,
+            userDisplayName: credential.userDisplayName ?
+              await CryptoUtil.encryptField(credential.userDisplayName, this.cipherKey) : null,
+            counter: await CryptoUtil.encryptField(credential.counter, this.cipherKey),
+            discoverable: await CryptoUtil.encryptField(credential.discoverable, this.cipherKey),
+            creationDate: credential.creationDate
+          };
+        })) : null
     };
   }
 
